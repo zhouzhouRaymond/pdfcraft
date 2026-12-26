@@ -91,8 +91,16 @@ jobs:
       - name: Verify the two arm64 packages
         run: |
           set -euo pipefail
+          # Some hosted runners already provide zsyncmake. Its companion file is not part of the
+          # requested deliverable, so remove it before enforcing that exactly two files remain.
+          find dist/release -maxdepth 1 -type f -name '*-linux-aarch64.AppImage.zsync' -delete
+
           mapfile -t packages < <(find dist/release -maxdepth 1 -type f | sort)
-          test "${#packages[@]}" -eq 2
+          if [[ "${#packages[@]}" -ne 2 ]]; then
+            printf 'error: expected 2 packages, found %s:\n' "${#packages[@]}" >&2
+            printf '  %s\n' "${packages[@]}" >&2
+            exit 1
+          fi
 
           appimage="$(find dist/release -maxdepth 1 -type f -name '*-linux-aarch64.AppImage')"
           deb="$(find dist/release -maxdepth 1 -type f -name '*-linux-aarch64.deb')"
@@ -100,7 +108,8 @@ jobs:
           test -n "$deb"
 
           test "$(dpkg-deb --field "$deb" Architecture)" = arm64
-          dpkg-deb --field "$deb" Depends | grep -Fq 'libc6 (>= 2.31)'
+          depends="$(dpkg-deb --field "$deb" Depends)"
+          grep -F 'libc6 (>= 2.31)' <<<"$depends" >/dev/null
 
           chmod +x "$appimage"
           APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version
