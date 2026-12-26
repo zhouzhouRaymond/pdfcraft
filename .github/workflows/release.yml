@@ -1,86 +1,115 @@
-name: Release
+name: Release Linux arm64
 
+# The suite's shared release workflow builds every product platform and does not accept a Linux
+# architecture or format filter. This repository ships only the Linux arm64 AppImage and deb, so
+# this job builds those two formats inside Ubuntu 20.04 (glibc 2.31) on a native arm64 runner.
 on:
-  # A nightly dry run on main: every release build except macOS, nothing signed or released
-  # (craft-common-actions release.yml `dry-run`). Finds release-only breakage before release day.
-  schedule:
-    - cron: "20 2 * * *"
   push:
     branches: [release]
-  # Publishing the draft (in the UI) pushes its staged Flatpak OCI images: nothing reaches
-  # ghcr.io/storytold/pdfcraft, and stable-<arch> does not move, while the release is a draft.
-  # published fires for every publication of a draft, prereleases included; released also fires
-  # when a prerelease is promoted. For a stable draft both fire: the concurrency group below runs
-  # the second after the first, and it re-pushes the same digests.
-  release:
-    types: [published, released]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version override for a test run, e.g. 0.2.0-rc.1 (empty: Cargo.toml)"
-        type: string
-        default: ""
-      flatpak-oci-tag:
-        description: "Only push the staged Flatpak OCI images of this published release, e.g. v0.2.0 (empty: build)"
+        description: "Version override for a test run, e.g. 0.23.2-rc.1 (empty: Cargo.toml)"
         type: string
         default: ""
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-linux-arm64-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
 jobs:
-  # Regenerates contributors/contributors.json for the release commit; every build bundles it.
-  credits:
-    if: github.event_name != 'release' && inputs.flatpak-oci-tag == ''
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: storytold/craft-common-actions/.github/workflows/refresh-contributors.yml@main
-  release:
-    if: github.event_name != 'release' && inputs.flatpak-oci-tag == ''
-    needs: credits
-    # Intentionally tracked at @main (not SHA-pinned) so org-wide CI improvements, security fixes, and build optimizations propagate without PR churn across all craftapp repos.
-    uses: storytold/craft-common-actions/.github/workflows/release.yml@main
-    with:
-      macos-architectures: '["aarch64","x86_64","universal"]'
-      dry-run: ${{ github.event_name == 'schedule' }}
-      # Build and sign the Flatpak OCI layout, but push it only from the flatpak-oci job below.
-      stage-flatpak-oci: true
-      app-name: pdfcraft
-      app-title: PdfCraft
-      macos-runner: macos-15
-      macos-split-build: true
-      craft-fonts-ref: b076417b5880bd4154bd22f00695b1d28c6bea83
-      version: ${{ inputs.version }}
-      contributors-artifact: ${{ needs.credits.outputs.artifact-name }}
-    secrets:
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-      AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-      AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-      AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
-      AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
-      AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
-      LINUX_SIGNING_KEY: ${{ secrets.LINUX_SIGNING_KEY }}
-      ARTCRAFT_SERVICES_DISPATCH_TOKEN: ${{ secrets.ARTCRAFT_SERVICES_DISPATCH_TOKEN }}
-  flatpak-oci:
-    if: github.event_name == 'release' || inputs.flatpak-oci-tag != ''
-    permissions:
-      contents: read
-      packages: write
-      actions: read
-    uses: storytold/craft-common-actions/.github/workflows/publish-flatpak-oci.yml@main
-    with:
-      tag: ${{ github.event.release.tag_name || inputs.flatpak-oci-tag }}
+  git-sources:
+    uses: storytold/craft-common-actions/.github/workflows/git-sources.yml@main
+
+  linux-arm64:
+    name: Linux arm64 AppImage and deb (glibc 2.31)
+    needs: git-sources
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Check out PdfCraft
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out craft-fonts
+        uses: storytold/craft-common-actions/actions/checkout-craft-fonts@main
+        with:
+          ref: b076417b5880bd4154bd22f00695b1d28c6bea83
+
+      - name: Check out craft-i18n
+        uses: storytold/craft-common-actions/actions/checkout-craft-i18n@main
+
+      - name: Build the Ubuntu 20.04 arm64 toolchain
+        run: |
+          docker build \
+            --pull \
+            --file packaging/linux/ubuntu-20.04.Dockerfile \
+            --tag pdfcraft-linux-arm64-builder \
+            packaging/linux
+
+      - name: Build and package with glibc 2.31
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env CRAFT_FONTS_DIR=/workspace/craft-fonts \
+            --env CRAFT_FONTS_REQUIRED=1 \
+            --env CRAFT_I18N_DIR=/workspace/craft-i18n \
+            --env CRAFT_I18N_REQUIRED=1 \
+            --env PDFCRAFT_GLIBC_MAX=2.31 \
+            --env PDFCRAFT_BUILD_SHA="$GITHUB_SHA" \
+            --env GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            --env VERSION_OVERRIDE="$VERSION_OVERRIDE" \
+            pdfcraft-linux-arm64-builder \
+            /bin/bash -lc '
+              set -euo pipefail
+              test "$(uname -m)" = aarch64
+              . /etc/os-release
+              test "$VERSION_ID" = 20.04
+              if [[ -n "$VERSION_OVERRIDE" ]]; then
+                cargo xtask version set "${VERSION_OVERRIDE#v}"
+              fi
+              packaging/linux/package.sh --formats "appimage deb"
+            '
+
+      - name: Verify the two arm64 packages
+        run: |
+          set -euo pipefail
+          mapfile -t packages < <(find dist/release -maxdepth 1 -type f | sort)
+          test "${#packages[@]}" -eq 2
+
+          appimage="$(find dist/release -maxdepth 1 -type f -name '*-linux-aarch64.AppImage')"
+          deb="$(find dist/release -maxdepth 1 -type f -name '*-linux-aarch64.deb')"
+          test -n "$appimage"
+          test -n "$deb"
+
+          test "$(dpkg-deb --field "$deb" Architecture)" = arm64
+          dpkg-deb --field "$deb" Depends | grep -Fq 'libc6 (>= 2.31)'
+
+          chmod +x "$appimage"
+          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version
+
+      - name: Upload Linux arm64 packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d222962f4752f3646cd9 # v7.0.2
+        with:
+          name: pdfcraft-linux-aarch64
+          path: |
+            dist/release/*-linux-aarch64.AppImage
+            dist/release/*-linux-aarch64.deb
+          if-no-files-found: error

@@ -1,9 +1,9 @@
 # Releasing PdfCraft
 
-Every push to the `release` branch runs `.github/workflows/release.yml`. It builds installers for
-macOS, Windows, Linux, FreeBSD and the web, signs the ones it has certificates for, and creates or
-updates a **draft** GitHub Release named `PdfCraft v<version>`. Nobody sees a draft until a
-maintainer publishes it.
+Every push to the `release` branch runs `.github/workflows/release.yml`. This repository builds
+only the Linux arm64 packages: a glibc 2.31 AppImage and a glibc 2.31 `.deb`. The run uploads the
+unsigned files as the `pdfcraft-linux-aarch64` workflow artifact; it does not publish a GitHub
+Release or build macOS, Windows, other Linux architectures, Flatpak, FreeBSD or web packages.
 
 The pipeline was ported from PhotoCraft's. User-facing names say **PdfCraft**; files, binaries and
 ids stay lowercase (`pdfcraft-<version>-<platform>-<arch>.<ext>`, `ai.storyteller.pdfcraft`).
@@ -19,47 +19,24 @@ ids stay lowercase (`pdfcraft-<version>-<platform>-<arch>.<ext>`, `ai.storytelle
    ```
 
    Commit the change through the normal review flow (see the `Release: PdfCraft v0.2.1` PR).
-2. **Merge `main` into `release`** (or fast-forward it) and push. The workflow starts by itself.
-3. **Wait for the draft.** When every job has finished (the macOS compile is the long wait, then signing and notarization), the
-   Releases page has a draft `PdfCraft v0.3.0` targeting the pushed commit, with every artifact
-   and `SHA256SUMS.txt`. The notes are generated from the merged PRs.
-4. **Check it.** Download an installer or two and read the job summaries. A `::warning::` there
-   means a signing secret was missing and that artifact is unsigned.
-5. **Publish** the draft in the GitHub UI. Publishing creates the `v0.3.0` tag. Versions with a
-   pre-release suffix (`-rc.1`) are marked as pre-releases.
+2. **Merge `main` into `release`** (or fast-forward it) and push. The workflow builds and uploads
+   `pdfcraft-<v>-linux-aarch64.AppImage` and `pdfcraft-<v>-linux-aarch64.deb`.
+3. **Download and check the artifact.** The run's `pdfcraft-linux-aarch64` artifact is the
+   deliverable; publishing or attaching it to a GitHub Release is a separate manual operation.
 
-Pushing to `release` again before you publish rebuilds the same draft and replaces its assets.
-Once the draft is published, the workflow refuses to touch that version again, so bump it first.
-
-**Test runs:** *Actions ▸ Release ▸ Run workflow* runs the whole pipeline by hand. The optional
-`version` input (such as `0.3.0-rc.1`) overrides `Cargo.toml` for that run only; each job applies it
-with `cargo xtask version set` before building, so the binaries report it too. The signing jobs
-(macOS, Windows) and the draft-release job use the `release` environment, so pick the `release`
-branch in the dialog for a full run. On any other branch the same dispatch is a **dry run**: the
-Linux, Flatpak, FreeBSD and web jobs build and check everything, the signing jobs are refused by the
-environment's branch rule, and the draft-release job (which needs them) is skipped, so nothing is
-published (`gh workflow run release.yml --ref <branch>`).
+**Test runs:** *Actions ▸ Release ▸ Run workflow* runs the same arm64 build by hand. The optional
+`version` input (such as `0.23.2-rc.1`) overrides `Cargo.toml` for that run only; the job applies
+it with `cargo xtask version set` before building, so the binaries report it too
+(`gh workflow run release.yml --ref <branch>`).
 
 ## What gets built
 
 | Platform | Artifacts | Built on |
 |---|---|---|
-| macOS 11+ (Apple silicon, Intel, and universal) | `pdfcraft-<v>-macos-<arch>.dmg`, `pdfcraft-cli-<v>-macos-<arch>.zip` | `macos-15` (each architecture on its own runner, then packaged) |
-| Windows 10+ x64 | `pdfcraft-<v>-windows-x64.msi`, `pdfcraft-<v>-windows-x64-portable.zip` | `windows-latest` |
-| Windows 10+ x86 (32-bit) | `pdfcraft-<v>-windows-x86.msi`, `pdfcraft-<v>-windows-x86-portable.zip` | `windows-latest` |
-| Windows 11 on ARM64 | `pdfcraft-<v>-windows-arm64.msi`, `pdfcraft-<v>-windows-arm64-portable.zip` | `windows-latest` (cross-compiled) |
-| Linux x86_64 | `pdfcraft-<v>-linux-x86_64.{AppImage,AppImage.zsync,deb,rpm,tar.gz}`, `pdfcraft-cli-<v>-linux-x86_64.tar.gz` | `ubuntu-22.04` |
-| Linux aarch64 | `pdfcraft-<v>-linux-aarch64.{AppImage,AppImage.zsync,deb,rpm,tar.gz}`, `pdfcraft-cli-<v>-linux-aarch64.tar.gz` | `ubuntu-22.04-arm` |
-| Linux riscv64 | `pdfcraft-<v>-linux-riscv64.{deb,rpm,tar.gz}` (glibc 2.39+) | `ubuntu-24.04` (cross-compiled; CLI smoke-tested under QEMU) |
-| Flatpak x86_64 | `pdfcraft-<v>-linux-x86_64.flatpak` | `ubuntu-24.04` (repackages the Linux tarball) |
-| Flatpak aarch64 | `pdfcraft-<v>-linux-aarch64.flatpak` | `ubuntu-24.04-arm` (repackages the Linux tarball) |
-| FreeBSD 15.1+ x86_64 | `pdfcraft-<v>-freebsd-x86_64.tar.gz` | FreeBSD VM on `ubuntu-latest` |
-| Web | `pdfcraft-web-<v>.zip` (a static site; see [`packaging/web/README.md`](../packaging/web/README.md)) | `ubuntu-latest` |
+| Linux aarch64 | `pdfcraft-<v>-linux-aarch64.AppImage`, `pdfcraft-<v>-linux-aarch64.deb` | `ubuntu-24.04-arm` host, Ubuntu 20.04 arm64 container (glibc 2.31) |
 
-For macOS, `<arch>` is `aarch64` for Apple silicon, `x86_64` for Intel, or `universal` during the transition.
-
-The ARM64 Windows build is cross-compiled on the x64 runner, so signing and WiX work as for the
-other Windows builds; `.github/workflows/windows-arm64.yml` installs and runs it on ARM64 hardware.
+The other platform directories under `packaging/` remain local packagers, but the release workflow
+does not invoke them.
 
 Every binary reports its version (`pdfcraft --version`, `pdfcraft-cli --version`, *Help ▸ About*).
 The workflow sets `PDFCRAFT_BUILD_SHA` and `PDFCRAFT_BUILD_DATE` (`packaging/env.sh` fills them in
@@ -210,10 +187,11 @@ script the .deb and .rpm put in `usr/share/pdfcraft/nautilus-scripts/`, to copy 
 The .deb and .rpm install all of these; the Nightly .deb and .rpm leave them out, since Nightly installs no `pdfcraft` command and the stable package owns those paths. The AppImage and the .tar.gz carry the files but do not install them (copy them
 to the file manager's user folder by hand, for example `~/.local/share/kio/servicemenus/`), and the Flatpak exports none.
 
-The binaries are built on Ubuntu 22.04, the oldest GitHub-hosted image, so they need only
-**glibc ≥ 2.35**: Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL 10. Windowing (X11, Wayland,
-xkbcommon) and the GPU (Vulkan, EGL) are loaded at runtime from the system; the .deb and .rpm declare
-them as dependencies (see `nfpm.yaml`).
+The release AppImage and `.deb` binaries are built in Ubuntu 20.04's arm64 container, so they need
+only **glibc ≥ 2.31**: Ubuntu 20.04+, Debian 11+, Fedora 32+ and RHEL 8+. Windowing (X11, Wayland,
+xkbcommon) and the GPU (Vulkan, EGL) are loaded at runtime from the system; the .deb declares them
+as dependencies (see `nfpm.yaml`). Release packaging sets `PDFCRAFT_GLIBC_MAX=2.31`, which makes
+`package.sh` reject either executable if its symbol table names a newer glibc version.
 
 Each AppImage embeds update information
 (`gh-releases-zsync|storytold|pdfcraft|latest|pdfcraft-*-linux-<arch>.AppImage.zsync`), and its
@@ -231,8 +209,8 @@ Printing is not available in the Flatpak yet: it runs `lp`, which the freedeskto
 (the job logs a note); it needs the print portal. Users install the bundle with `flatpak install --user pdfcraft-<v>-linux-<arch>.flatpak`; the
 freedesktop runtime comes from Flathub.
 
-Locally (on Linux, with nfpm): `packaging/linux/package.sh` or `--formats "deb tar"`; then
-`packaging/linux/flatpak-bundle.sh` for the Flatpak.
+Locally (on Linux arm64, with nfpm):
+`PDFCRAFT_GLIBC_MAX=2.31 packaging/linux/package.sh --formats "appimage deb"`.
 
 ### FreeBSD
 
@@ -249,21 +227,9 @@ covered in [`packaging/web/README.md`](../packaging/web/README.md).
 
 ## Secrets
 
-The signing secrets live in the repository's **`release` environment** (*Settings ▸ Environments ▸
-release*), restricted to the `release` branch; every job in `release.yml` declares
-`environment: release`. Each secret is optional: if one is missing, that platform's artifacts are
-unsigned and the run shows a warning.
-
-| Secret | Used for |
-|---|---|
-| `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` | base64 Developer ID Application `.p12` and its password |
-| `KEYCHAIN_PASSWORD` | the temporary CI keychain (random if unset) |
-| `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` | `notarytool` (an app-specific password) |
-| `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD` | base64 `.pfx` code-signing certificate and its password |
-| `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | service principal for Azure Trusted Signing (instead of a `.pfx`) |
-| `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE` | Trusted Signing endpoint, account and certificate profile |
-
-`GITHUB_TOKEN` creates the release; only the final job gets `contents: write`.
+The Linux arm64 build uses only the workflow's read-only `GITHUB_TOKEN` and uploads unsigned
+workflow artifacts. It does not consume signing secrets, bind a deployment environment, create a
+release or write repository contents.
 
 ## Checks
 
@@ -315,12 +281,4 @@ a match of the `CobaltStrikeBeacon` family rule.
 
 ## Flatpak OCI images
 
-The release run builds and signs the Flatpak OCI images but pushes no registry tag
-(`stage-flatpak-oci: true`, storytold/craft-common-actions#536). Publishing the draft starts the
-Release workflow's `flatpak-oci` job, which pushes the staged images to
-`ghcr.io/storytold/pdfcraft` (`<version>-<arch>` and, for a stable version, `stable-<arch>`), so
-nothing reaches Flatpak users while the release is a draft. Publish in the GitHub UI or with `gh`
-as yourself: a release published with the workflow's `GITHUB_TOKEN` fires no `release` event. If
-the job fails, rerun it, or run the Release workflow by hand on `release` with `flatpak-oci-tag`
-set to the tag (`v1.2.3`). The staged images expire with the run's artifacts (90 days by default),
-so publish before then, or push to `release` again to rebuild the draft.
+The current release workflow does not build or publish Flatpak OCI images.

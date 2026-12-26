@@ -19,9 +19,10 @@
 # Usage: packaging/linux/package.sh [--skip-build] [--formats "appimage deb rpm tar cli"]
 #
 # Needs: cargo, curl and the network (the OCR models: cargo xtask models); nfpm for deb/rpm (https://nfpm.goreleaser.com); appimagetool for the AppImage
-# (downloaded into $CARGO_TARGET_DIR if missing). Build on an old distro (CI: Ubuntu 22.04,
-# glibc 2.35) so the binaries run on newer ones. Optional: desktop-file-validate, appstreamcli,
-# zsyncmake (the zsync package) for the AppImage's .zsync.
+# (downloaded into $CARGO_TARGET_DIR if missing). Build on an old distro (release CI: Ubuntu
+# 20.04, glibc 2.31) so the binaries run on newer ones. Optional: desktop-file-validate,
+# appstreamcli, zsyncmake (the zsync package) for the AppImage's .zsync. Set
+# PDFCRAFT_GLIBC_MAX=2.31 to fail the package when a delivered ELF requires a newer glibc.
 set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
@@ -80,6 +81,10 @@ rm -rf "$WORK"
 install -Dm755 "$BIN/pdfcraft" "$STAGE/usr/bin/pdfcraft"
 install -Dm755 "$BIN/pdfcraft-cli" "$STAGE/usr/bin/pdfcraft-cli"
 "${CROSS_COMPILE:-}strip" "$STAGE/usr/bin/pdfcraft" "$STAGE/usr/bin/pdfcraft-cli" 2>/dev/null || true
+if [[ -n "${PDFCRAFT_GLIBC_MAX:-}" ]]; then
+  "$HERE/check-glibc.sh" "$PDFCRAFT_GLIBC_MAX" \
+    "$STAGE/usr/bin/pdfcraft" "$STAGE/usr/bin/pdfcraft-cli"
+fi
 install -Dm644 "$HERE/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 if [[ "$IS_NIGHTLY" = 1 ]]; then
   # The Nightly launchers pass everything after `--` as files, so the quicklist's `--combine` would
